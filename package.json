@@ -1,0 +1,29 @@
+{
+  "name": "@acoyfellow/baro",
+  "version": "0.1.0",
+  "description": "Sub-millisecond edge model routing and backpressure throttling driven by a handwired neural circuit and Cloudflare Alerts.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "vitest run",
+    "eval": "tsx eval/eval.ts",
+    "bench": "tsx bench/bench.ts",
+    "verify": "npm run typecheck && npm test && npm run eval && npm run bench"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

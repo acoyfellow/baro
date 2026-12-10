@@ -1,0 +1,15 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "baro-site",
+  "main": "worker.ts",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "baro.customer0.dev", "custom_domain": true }],
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "BARO", "class_name": "BaroDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BaroDO"] }],
+  "observability": { "enabled": true }
+}
