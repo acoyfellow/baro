@@ -71,7 +71,7 @@ export class BaroDO extends DurableObject<Env> {
         })
       : this.getLog();
     const f = decision.features;
-    const inputs = [f.promptLenNorm, f.codeDensity, f.toolNorm, f.retryNorm, f.isBackground, f.pressure];
+    const inputs = [f.promptLenNorm, f.codeDensity, f.toolNorm, f.retryNorm, f.isBackground, decision.pressure];
     return { ...decision, inputs, history };
   }
 }
