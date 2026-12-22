@@ -1,14 +1,16 @@
 # baro
 
-Sub-millisecond edge model routing and backpressure throttling driven by a handwired neural circuit and Cloudflare Alerts.
+Sub-millisecond edge model routing, in-stream thinking-hesitation guarding, and backpressure throttling driven by handwired neural circuits and Cloudflare Alerts.
 
 Zero runtime dependencies. Works in Cloudflare Workers, Durable Objects, Node, and Bun.
 
 ## What it does
 
-- **Handwired 6→6→4 MLP (`src/circuit.ts`):** deterministic, JSON-serializable weights. Takes `[promptLen, codeDensity, toolCount, retryCount, isBackground, alertPressure]` and outputs:
+- **Pre-call routing circuit (`src/circuit.ts`, 6→6→4 MLP):** deterministic, JSON-serializable weights. Takes `[promptLen, codeDensity, toolCount, retryCount, isBackground, alertPressure]` and outputs:
   - `tier`: `fast` | `balanced` | `reasoning`
   - `throttle`: `allow` | `delay` | `shed`
+- **In-stream thinking hesitation & cap-truncation guard (`src/stream.ts`, 6→6→3 MLP):** watches a live reasoning stream chunk-by-chunk under a fixed thinking token budget (e.g. `2048`). Takes `[budgetUsed, hesitationDensity, repetitionRatio, progressDeficit, burnVelocity, alertPressure]` and outputs:
+  - `action`: `continue` | `nudge` | `commit` (forces an early answer commit before hesitation loops or circular repetition burn the thinking cap, without falsely cutting productive deep reasoning)
 - **Backpressure controller (`src/pressure.ts`):** ingests Cloudflare Alert (ANS) webhook payloads (`billing_usage_alert`, `http_alert_origin_error`, `dos_attack_l7`, etc.) with exponential decay and `snapshot()` / `restore()` for Durable Object SQLite or KV.
 
 ## Usage
@@ -21,19 +23,24 @@ const baro = createBaro({ halfLifeMs: 300_000 });
 // In your Cloudflare Alert webhook handler:
 baro.alert(await request.json());
 
-// Before calling an LLM:
+// 1. Before calling an LLM:
 const decision = baro.route({
   prompt,
   toolCount: 4,
   retryCount: 0,
   background: false,
 });
-// -> { tier: "balanced", throttle: "allow", pressure: 0.45, latencyUs: 2.1, ... }
+// -> { tier: "balanced", throttle: "allow", pressure: 0.45, latencyUs: 1.2, ... }
+
+// 2. While streaming reasoning tokens:
+const guard = baro.watch({ maxThinkingTokens: 2048 });
+const step = guard.push(chunk, tokenDelta);
+// -> { action: "continue" | "nudge" | "commit", truncationRisk: 0.87, ... }
 ```
 
 ## Eval & Benchmark (`npm run verify`)
 
-Verified on Node `v22.23.4` (`npm run typecheck && npm test && npm run eval && npm run bench`):
+Pre-call routing (`eval/eval.ts`, 24-case synthetic corpus):
 
 | policy | accuracy | runaway shed | sim cost | cost saved |
 |---|---:|---:|---:|---:|
@@ -41,12 +48,18 @@ Verified on Node `v22.23.4` (`npm run typecheck && npm test && npm run eval && n
 | `if-else-rules` | 96% (23/24) | 80% (4/5) | 82 | 77% |
 | `baro` | **100% (24/24)** | **100% (5/5)** | **56** | **84%** |
 
-Latency (10,000 iterations, `result.json`):
-- **p50:** `1.7 µs` · **p95:** `3.1 µs` · **p99:** `3.4 µs` · **423,555 decisions/sec**
+In-stream hesitation guard (`eval/stream-eval.ts`, 23-trace corpus with shuffled-weight placebo control):
+
+| policy | accuracy | loops caught | deep false-cut |
+|---|---:|---:|---:|
+| `no-guard` | 39% (9/23) | 0% (0/14) | 0% (0/5) |
+| `naive-cap-cut` | 48% (11/23) | 50% (7/14) | 100% (5/5) |
+| `placebo-shuffled` | 9% (2/23) | 14% (2/14) | 100% (5/5) |
+| `baro-stream` | **100% (23/23)** | **100% (14/14)** | **0% (0/5)** |
 
 ## Honest limits
 
-- The eval corpus is a 24-case synthetic benchmark across 4 regimes (`normal`, `usage_spike`, `5xx_storm`, `runaway_loop`), not live production traffic yet.
-- Default weights are handwired; next step is training/fitting `BaroWeights` on real trace logs (`(features, route, outcome)`).
+- Both eval suites are synthetic corpora, not live production reasoning traces yet.
+- Default weights are handwired; next step is fitting `BaroWeights` and `StreamWeights` on real trace logs (`(features, action, outcome)`).
 
 MIT.

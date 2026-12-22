@@ -74,6 +74,15 @@ export class BaroDO extends DurableObject<Env> {
     const inputs = [f.promptLenNorm, f.codeDensity, f.toolNorm, f.retryNorm, f.isBackground, decision.pressure];
     return { ...decision, inputs, history };
   }
+
+  async watch(body: { chunk?: string; tokensUsed?: number; maxThinkingTokens?: number }) {
+    this.ensureLoaded();
+    const maxThinkingTokens = Math.max(64, Number(body.maxThinkingTokens ?? 2048));
+    const guard = this.baro.watch({ maxThinkingTokens });
+    const chunk = String(body.chunk ?? "");
+    const tokensUsed = body.tokensUsed !== undefined ? Number(body.tokensUsed) : undefined;
+    return guard.push(chunk, tokensUsed);
+  }
 }
 
 const HTML = `<!doctype html>
@@ -268,6 +277,31 @@ const HTML = `<!doctype html>
       <span class="mono" style="font-size:0.78rem;color:var(--mut)" id="outLat">-</span>
     </div>
   </section>
+
+  <h2>In-Stream Hesitation Guard (6→6→3)</h2>
+  <p style="font-size:0.9rem;color:var(--mut);margin:0 0 0.7rem">
+    Watches live reasoning tokens under a fixed thinking cap (e.g. <code>2048</code>) and emits
+    <code>continue</code>, <code>nudge</code>, or <code>commit</code> before hesitation loops truncate.
+    Shares live Cloudflare Alert pressure above.
+  </p>
+  <div style="background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:1rem;margin-bottom:1.4rem">
+    <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-bottom:0.7rem">
+      <button type="button" onclick="setStreamPreset('clean')">Clean deep (1600/2048)</button>
+      <button type="button" onclick="setStreamPreset('hesitate')">Hesitation loop</button>
+      <button type="button" onclick="setStreamPreset('repeat')">Circular repeat</button>
+      <button type="button" onclick="setStreamPreset('ja')">JA hesitation</button>
+    </div>
+    <textarea id="streamText" rows="3" style="width:100%;font-family:'Google Sans Code',monospace;font-size:0.82rem;padding:0.55rem;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg)" oninput="watchNow()"></textarea>
+    <div style="display:flex;align-items:center;gap:0.8rem;margin:0.6rem 0 0.8rem;font-size:0.85rem">
+      <label for="streamTok">Thinking tokens: <b id="streamTokVal" class="mono">1600</b> / 2048</label>
+      <input id="streamTok" type="range" min="64" max="2048" step="32" value="1600" style="flex:1" oninput="streamTokVal.textContent=this.value;watchNow()" />
+    </div>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.6rem;font-size:0.86rem">
+      <span>Action: <b id="streamAction" class="mono" style="padding:0.15rem 0.5rem;border-radius:999px">continue</b></span>
+      <span class="mono" id="streamMeta" style="color:var(--mut)"></span>
+    </div>
+    <div id="streamFeats" class="mono" style="font-size:0.78rem;color:var(--mut);margin-top:0.45rem"></div>
+  </div>
 
   <h2>Drop-in Cloudflare Worker + Alerts Webhook</h2>
   <div class="code-wrap">
@@ -480,6 +514,63 @@ async function runStorm() {
   stormBtn.disabled = false;
 }
 
+const STREAM_PRESETS = {
+  clean: {
+    tokens: 1600,
+    text: "Stage 1: factor sparse Laplacian into Cholesky blocks with reverse Cuthill-McKee ordering. Stage 2: bound spectral radius via Gershgorin circles. Stage 3: assemble preconditioner in Float32Array and verify residual norm drops below 1e-6.",
+  },
+  hesitate: {
+    tokens: 1680,
+    text: "Wait, actually let me rethink this derivation. Hold on, are we sure about the sign? No, wait a second, on second thought let me double-check, scratch that, alternatively or maybe we missed a case, let me check again.",
+  },
+  repeat: {
+    tokens: 1640,
+    text: "Recompute the determinant of the covariance matrix and compare against threshold epsilon. ".repeat(6).trim(),
+  },
+  ja: {
+    tokens: 1650,
+    text: "待って、いや、念のためもう一度確認しよう。ちょっと待って、やっぱり考え直した方がいいかもしれない。待って、いや、念のため再計算。",
+  },
+};
+
+function setStreamPreset(key) {
+  const p = STREAM_PRESETS[key];
+  if (!p) return;
+  streamText.value = p.text;
+  streamTok.value = p.tokens;
+  streamTokVal.textContent = p.tokens;
+  watchNow();
+}
+
+async function watchNow() {
+  const res = await fetch("/api/watch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      chunk: streamText.value,
+      tokensUsed: Number(streamTok.value),
+      maxThinkingTokens: 2048,
+    }),
+  });
+  const d = await res.json();
+  streamAction.textContent = d.action;
+  streamAction.style.background = d.action === "commit" ? "var(--bad-bg)" : d.action === "nudge" ? "var(--warn-bg)" : "var(--ok-bg)";
+  streamAction.style.color = d.action === "commit" ? "var(--bad)" : d.action === "nudge" ? "var(--warn)" : "var(--ok)";
+  streamMeta.textContent =
+    "risk=" + (d.truncationRisk * 100).toFixed(0) + "% · p(cont/nudge/commit)=" +
+    d.probs.continue.toFixed(2) + "/" + d.probs.nudge.toFixed(2) + "/" + d.probs.commit.toFixed(2) +
+    " · " + d.latencyUs + " us";
+  const f = d.features;
+  streamFeats.textContent =
+    "budget=" + f.budgetUsed.toFixed(2) +
+    " · hesitate=" + f.hesitationDensity.toFixed(2) +
+    " · repeat=" + f.repetitionRatio.toFixed(2) +
+    " · stall=" + f.progressDeficit.toFixed(2) +
+    " · vel=" + f.burnVelocity.toFixed(2) +
+    " · pressure=" + f.alertPressure.toFixed(2);
+}
+
+setStreamPreset("clean");
 routeNow(true);
 </script>
 </body>
@@ -503,6 +594,10 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/route") {
       const body = await request.json().catch(() => ({}));
       return Response.json(await stub.route(body as Record<string, unknown>));
+    }
+    if (request.method === "POST" && url.pathname === "/api/watch") {
+      const body = await request.json().catch(() => ({}));
+      return Response.json(await stub.watch(body as Record<string, unknown>));
     }
     return Response.json({ error: "not_found" }, { status: 404 });
   },

@@ -12,7 +12,7 @@ const sample = {
   background: false,
 };
 
-// Warmup
+// Warmup route
 for (let i = 0; i < 500; i++) baro.route(sample);
 
 const timesUs: number[] = new Array(ITERATIONS);
@@ -25,15 +25,38 @@ for (let i = 0; i < ITERATIONS; i++) {
 const totalMs = performance.now() - totalStart;
 
 timesUs.sort((a, b) => a - b);
-const pct = (p: number) => Math.round(timesUs[Math.min(ITERATIONS - 1, Math.floor(p * ITERATIONS))]! * 10) / 10;
+const pct = (arr: number[], p: number) => Math.round(arr[Math.min(arr.length - 1, Math.floor(p * arr.length))]! * 10) / 10;
+
+// Stream hesitation guard benchmark
+const guard = baro.watch({ maxThinkingTokens: 2048 });
+const streamChunk = "Wait, actually let me rethink step 3 and verify the boundary condition before committing. ";
+for (let i = 0; i < 500; i++) {
+  guard.reset();
+  guard.push(streamChunk, 128);
+}
+
+const streamTimesUs: number[] = new Array(ITERATIONS);
+const streamStart = performance.now();
+for (let i = 0; i < ITERATIONS; i++) {
+  guard.reset();
+  const t0 = performance.now();
+  guard.push(streamChunk, 128);
+  streamTimesUs[i] = (performance.now() - t0) * 1000;
+}
+const streamTotalMs = performance.now() - streamStart;
+streamTimesUs.sort((a, b) => a - b);
 
 const result = {
   iterations: ITERATIONS,
-  p50Us: pct(0.5),
-  p95Us: pct(0.95),
-  p99Us: pct(0.99),
+  p50Us: pct(timesUs, 0.5),
+  p95Us: pct(timesUs, 0.95),
+  p99Us: pct(timesUs, 0.99),
   totalMs: Math.round(totalMs * 10) / 10,
   decisionsPerSec: Math.round((ITERATIONS / totalMs) * 1000),
+  streamP50Us: pct(streamTimesUs, 0.5),
+  streamP95Us: pct(streamTimesUs, 0.95),
+  streamP99Us: pct(streamTimesUs, 0.99),
+  streamChecksPerSec: Math.round((ITERATIONS / streamTotalMs) * 1000),
   nodeVersion: process.version,
   ranAt: new Date().toISOString(),
 };
@@ -41,8 +64,8 @@ const result = {
 console.table([result]);
 writeFileSync("result.json", `${JSON.stringify(result, null, 2)}\n`);
 
-if (result.p95Us >= 200) {
-  console.error(`BENCH GATE FAILED: p95 ${result.p95Us} us >= 200 us`);
+if (result.p95Us >= 200 || result.streamP95Us >= 200) {
+  console.error(`BENCH GATE FAILED: route p95 ${result.p95Us} us, stream p95 ${result.streamP95Us} us`);
   process.exit(1);
 }
 console.log("BENCH GATE PASSED");

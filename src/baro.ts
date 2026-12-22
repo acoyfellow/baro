@@ -8,9 +8,17 @@ import {
   type RouteRequest,
 } from "./circuit";
 import { PressureController, type PressureOptions, type PressureSnapshot } from "./pressure";
+import {
+  createStreamGuard,
+  DEFAULT_STREAM_WEIGHTS,
+  type StreamGuard,
+  type StreamGuardOptions,
+  type StreamWeights,
+} from "./stream";
 
 export type BaroOptions = PressureOptions & {
   readonly weights?: BaroWeights;
+  readonly streamWeights?: StreamWeights;
 };
 
 export type RouteDecision = CircuitOutput & {
@@ -21,6 +29,7 @@ export type RouteDecision = CircuitOutput & {
 
 export type Baro = {
   readonly route: (req: RouteRequest) => RouteDecision;
+  readonly watch: (options?: Omit<StreamGuardOptions, "getPressure">) => StreamGuard;
   readonly alert: (payload: unknown) => { readonly accepted: boolean; readonly pressure: number };
   readonly pressure: () => number;
   readonly snapshot: () => PressureSnapshot;
@@ -29,6 +38,7 @@ export type Baro = {
 
 export const createBaro = (options: BaroOptions = {}): Baro => {
   const weights = options.weights ?? DEFAULT_WEIGHTS;
+  const streamWeights = options.streamWeights ?? DEFAULT_STREAM_WEIGHTS;
   const controller = new PressureController(options);
 
   return {
@@ -39,6 +49,13 @@ export const createBaro = (options: BaroOptions = {}): Baro => {
       const out = forward(vector, weights);
       const latencyUs = Math.round((performance.now() - t0) * 1000 * 10) / 10;
       return { ...out, pressure, features: named, latencyUs };
+    },
+    watch(streamOptions: Omit<StreamGuardOptions, "getPressure"> = {}): StreamGuard {
+      return createStreamGuard({
+        ...streamOptions,
+        weights: streamOptions.weights ?? streamWeights,
+        getPressure: () => controller.pressure(),
+      });
     },
     alert(payload: unknown) {
       const res = controller.ingest(payload);

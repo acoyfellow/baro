@@ -21,3 +21,19 @@ export {
   type PressureOptions,
   type PressureSnapshot,
 } from "./pressure";
+export {
+  createStreamGuard,
+  DEFAULT_STREAM_WEIGHTS,
+  estimateTokens,
+  extractStreamFeatures,
+  forwardStream,
+  type StreamAction,
+  type StreamCircuitOutput,
+  type StreamDecision,
+  type StreamFeatureVector,
+  type StreamGuard,
+  type StreamGuardOptions,
+  type StreamNamedFeatures,
+  type StreamSnapshot,
+  type StreamWeights,
+} from "./stream";
