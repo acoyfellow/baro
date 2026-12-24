@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { createBaro, type PressureSnapshot } from "../src/index";
+import { createBaro, emitBaroCosm, emitBaroOsc9999, p50, type PressureSnapshot, type RouteDecision } from "../src/index";
 
 interface Env {
   BARO: DurableObjectNamespace<BaroDO>;
@@ -11,9 +11,10 @@ const LOG_KEY = "baro:log";
 type LogEntry = {
   at: string;
   pressure: number;
-  tier: string;
-  throttle: string;
+  tier: RouteDecision["tier"];
+  throttle: RouteDecision["throttle"];
   snippet: string;
+  latencyUs?: number;
 };
 
 export class BaroDO extends DurableObject<Env> {
@@ -46,6 +47,21 @@ export class BaroDO extends DurableObject<Env> {
     return { pressure: this.baro.pressure(), snapshot: this.baro.snapshot(), history: this.getLog() };
   }
 
+  /** Live pressure plus the last recorded route, as COSM/2 (or its OSC 9999 framing). */
+  async cosm(osc: boolean): Promise<string> {
+    this.ensureLoaded();
+    const history = this.getLog();
+    const samples = history.flatMap((e) => (e.latencyUs === undefined ? [] : [e.latencyUs]));
+    const emit = osc ? emitBaroOsc9999 : emitBaroCosm;
+    return emit({
+      pressure: this.baro.pressure(),
+      tier: history[0]?.tier,
+      throttle: history[0]?.throttle,
+      // Workers freeze the clock during CPU work, so a 0 median means "not measurable", not "instant".
+      p50Us: p50(samples) || undefined,
+    });
+  }
+
   async alert(payload: unknown): Promise<{ accepted: boolean; pressure: number; snapshot: PressureSnapshot }> {
     this.ensureLoaded();
     const res = this.baro.alert(payload);
@@ -68,6 +84,7 @@ export class BaroDO extends DurableObject<Env> {
           tier: decision.tier,
           throttle: decision.throttle,
           snippet: String(body.prompt ?? "").slice(0, 44),
+          latencyUs: decision.latencyUs,
         })
       : this.getLog();
     const f = decision.features;
@@ -586,6 +603,16 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/api/state") {
       return Response.json(await stub.state());
+    }
+    if (request.method === "GET" && url.pathname === "/api/cosm") {
+      return new Response(await stub.cosm(url.searchParams.get("format") === "osc"), {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "access-control-allow-origin": "*",
+        },
+      });
     }
     if (request.method === "POST" && url.pathname === "/api/alert") {
       const body = await request.json().catch(() => ({}));

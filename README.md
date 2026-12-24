@@ -38,6 +38,18 @@ const step = guard.push(chunk, tokenDelta);
 // -> { action: "continue" | "nudge" | "commit", truncationRisk: 0.87, ... }
 ```
 
+## Live telemetry (COSM/2)
+
+```ts
+import { emitBaroCosm, emitBaroOsc9999, p50 } from "@acoyfellow/baro";
+
+const state = { ...baro.route(req), model: "@cf/zai-org/glm-5.3-flash", p50Us: p50(latencySamples) };
+emitBaroCosm(state); // one-line COSM/2 card, <= 220 bytes
+emitBaroOsc9999(state); // same card framed as OSC 9999 for terminals
+```
+
+The site Worker serves the card at `GET /api/cosm` (`?format=osc` for the terminal framing). It shows live pressure and the last recorded route. `p50` is baro's own routing latency; it reads `n/a` where the runtime freezes the clock during CPU work, as Cloudflare Workers does.
+
 ## Eval & Benchmark (`npm run verify`)
 
 Pre-call routing (`eval/eval.ts`, 24-case synthetic corpus):

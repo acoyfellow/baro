@@ -12,6 +12,7 @@ export {
   type RouteRequest,
   type ThrottleAction,
 } from "./circuit";
+export { type BaroCosmState, emitBaroCosm, emitBaroOsc9999, MAX_COSM_BYTES, p50 } from "./cosm";
 export {
   type AlertEvent,
   type CloudflareAlertPayload,
